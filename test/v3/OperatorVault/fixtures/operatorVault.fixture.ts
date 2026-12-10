@@ -70,6 +70,8 @@ export async function vaultSigners(): Promise<VaultSigners> {
 }
 
 export interface VaultInitOverrides {
+  settlementDecimals?: number
+  corridorDecimals?: number
   managementFeeWad?: bigint
   performanceFeeWad?: bigint
   minReserveSettlement?: bigint
@@ -174,8 +176,8 @@ export async function deployOperatorVault(
 ): Promise<DeployedVault> {
   const signers = await vaultSigners()
   const Settlement = await hreEthers.getContractFactory('ERC20Mock')
-  const settlement = await Settlement.deploy('USDT', 'USDT', 6)
-  const corridor = await Settlement.deploy('cNGN', 'cNGN', 18)
+  const settlement = await Settlement.deploy('USDT', 'USDT', extras.settlementDecimals ?? 6)
+  const corridor = await Settlement.deploy('cNGN', 'cNGN', extras.corridorDecimals ?? 18)
 
   let reactor: string
   let permit2: string
@@ -251,8 +253,8 @@ export async function deployOperatorVault(
   const harness = await Harness.deploy()
 
   for (const lp of [signers.lp1, signers.lp2]) {
-    await settlement.mint(lp.address, usdt(1_000_000n))
-    await corridor.mint(lp.address, cngn(1_000_000n))
+    await settlement.mint(lp.address, 1_000_000n * 10n ** BigInt(extras.settlementDecimals ?? 6))
+    await corridor.mint(lp.address, 1_000_000n * 10n ** BigInt(extras.corridorDecimals ?? 18))
     await settlement.connect(lp).approve(vaultAddr, hreEthers.MaxUint256)
     await corridor.connect(lp).approve(vaultAddr, hreEthers.MaxUint256)
   }

@@ -98,8 +98,8 @@ library VaultPolicy {
       revert VaultErrors.InvalidParams();
     }
 
-    settlementDecimals_ = _requireDecimals(address(cfg.settlementAsset));
-    corridorDecimals_ = _requireDecimals(address(cfg.corridorAsset));
+    settlementDecimals_ = _requireDecimals(address(cfg.settlementAsset), 1);
+    corridorDecimals_ = _requireDecimals(address(cfg.corridorAsset), 0);
   }
 
   /// @dev Assets, trading infrastructure, and roles are required. The yield adapter is optional.
@@ -688,9 +688,10 @@ library VaultPolicy {
     if (block.timestamp > uint256(closedAt) + lifetime) revert VaultErrors.InvalidAttestation();
   }
 
-  function _requireDecimals(address token) private view returns (uint8 d) {
+  /// @dev Shares use settlement precision. Corridor balances may be in whole tokens.
+  function _requireDecimals(address token, uint8 minimum) private view returns (uint8 d) {
     d = IERC20Metadata(token).decimals();
-    if (d == 0 || d > MAX_TOKEN_DECIMALS) revert VaultErrors.InvalidDecimals();
+    if (d < minimum || d > MAX_TOKEN_DECIMALS) revert VaultErrors.InvalidDecimals();
   }
 
   function _requireSafeDuration(uint256 duration) private pure {
