@@ -78,6 +78,9 @@ describe('VaultLib', function () {
     expect(await harness.basketPerShare(500n, 1_000n)).to.equal(math.basketPerShare(500n, 1_000n))
     expect(await harness.basketPerShare(1n, 3n)).to.equal(math.basketPerShare(1n, 3n))
     expect(await harness.basketPerShare(500n, 0n)).to.equal(0n)
+    const leg = math.basketPerShare(1n, 3n)
+    expect(await harness.basketTotal(leg, 3n)).to.equal(math.basketTotal(leg, 3n))
+    expect(await harness.basketTotal(leg, 4n)).to.equal(math.basketTotal(leg, 4n))
 
     // Ratchets up, never down.
     expect(await harness.markAfter(200n, 100n, WAD)).to.equal(2n * WAD)

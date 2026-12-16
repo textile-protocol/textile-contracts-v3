@@ -11,12 +11,14 @@ import {
   chargeableGain,
   perShareTotal,
   basketPerShare,
+  basketTotal,
   markAfter,
   wadToPercent,
   nav,
   proRataWithResidue,
   quotable,
   tradingNonce,
+  BASKET_SCALE,
   MAX_FEE_ACCRUAL_WAD,
   WAD,
 } from '../../../constants/src/operatorVaultMath'
@@ -104,10 +106,15 @@ describe('operatorVaultMath (TS reference)', function () {
 
   it('scales a basket leg between per-share and total form', function () {
     expect(perShareTotal(WAD / 2n, 1_000n)).to.equal(500n)
-    expect(basketPerShare(500n, 1_000n)).to.equal(WAD / 2n)
+    expect(basketPerShare(500n, 1_000n)).to.equal(BASKET_SCALE / 2n)
+    expect(basketTotal(BASKET_SCALE / 2n, 1_000n)).to.equal(500n)
     expect(basketPerShare(500n, 0n)).to.equal(0n)
-    // Rounds up, so scaling back out never lands under what was written.
-    expect(basketPerShare(1n, 3n)).to.equal(WAD / 3n + 1n)
+    // Rounds down per share and up to a whole unit: a leg reads back exactly at its own
+    // supply, and never under its exact size at another.
+    expect(basketPerShare(1n, 3n)).to.equal(BASKET_SCALE / 3n)
+    expect(basketTotal(BASKET_SCALE / 3n, 3n)).to.equal(1n)
+    expect(basketTotal(BASKET_SCALE / 3n, 2n)).to.equal(1n)
+    expect(basketTotal(BASKET_SCALE / 3n, 4n)).to.equal(2n)
   })
 
   it('covers the mark branches', function () {

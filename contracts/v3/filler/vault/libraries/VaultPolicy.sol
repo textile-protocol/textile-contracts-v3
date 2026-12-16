@@ -90,6 +90,10 @@ library VaultPolicy {
     if (address(cfg.settlementAsset) == address(cfg.corridorAsset)) revert VaultErrors.InvalidPair();
     if (cfg.strategySigner == cfg.riskSigner) revert VaultErrors.InvalidParams();
     if (cfg.operatorAdmin == cfg.riskAdmin) revert VaultErrors.InvalidParams();
+    if (cfg.strategySigner == cfg.operatorAdmin || cfg.strategySigner == cfg.riskAdmin) {
+      revert VaultErrors.InvalidParams();
+    }
+    if (cfg.riskSigner == cfg.operatorAdmin || cfg.riskSigner == cfg.riskAdmin) revert VaultErrors.InvalidParams();
 
     _validateMinimums(cfg);
     if (cfg.yieldAdapter == address(0) && cfg.minLiquidSettlement != 0) revert VaultErrors.InvalidParams();
@@ -162,7 +166,7 @@ library VaultPolicy {
     uint256 performanceShares;
     if (c.supply == 0) {
       // Empty supply resets the basket to zero and the absolute mark to one WAD.
-      _storeMarks(marks, true, 0, 0, 0, VaultLib.WAD);
+      _storeMarks(marks, true, 0, 0, VaultLib.WAD);
     } else if (c.priceWad != 0) {
       performanceShares = _performanceLeg(marks, c, c.supply + managementShares);
     }
@@ -191,8 +195,8 @@ library VaultPolicy {
     (uint256 basketSettlement, uint256 basketCorridor) = fresh
       ? (checkpoint.freeSettlement, checkpoint.freeCorridor)
       : (
-        VaultLib.perShareTotal(marks.settlementWad, supplyAfterManagement),
-        VaultLib.perShareTotal(marks.corridorWad, supplyAfterManagement)
+        VaultLib.basketTotal(marks.settlementWad, supplyAfterManagement),
+        VaultLib.basketTotal(marks.corridorWad, supplyAfterManagement)
       );
     (uint8 settlementDecimals, uint8 corridorDecimals) =
       _decimals(checkpoint.freeCorridor != 0 || basketCorridor != 0);
@@ -211,21 +215,29 @@ library VaultPolicy {
 
     // When the absolute floor limits the fee, only chargeable gain enters the settlement
     // basket; the rest remains eligible for a later fee. Otherwise use current inventory.
-    // An existing basket is stored only when performance shares are nonzero.
-    if (floorValue > basketValue) basketSettlement += gain;
-    else (basketSettlement, basketCorridor) = (checkpoint.freeSettlement, checkpoint.freeCorridor);
+    // An existing basket is stored only when performance shares are nonzero. It moves to the
+    // new supply per share, so whole units are rounded only where the basket is valued.
+    (uint256 settlementMark, uint256 corridorMark) = floorValue > basketValue
+      ? (
+        Math.mulDiv(marks.settlementWad, supplyAfterManagement, supplyAfterFees)
+          + VaultLib.basketPerShare(gain, supplyAfterFees),
+        Math.mulDiv(marks.corridorWad, supplyAfterManagement, supplyAfterFees)
+      )
+      : (
+        VaultLib.basketPerShare(checkpoint.freeSettlement, supplyAfterFees),
+        VaultLib.basketPerShare(checkpoint.freeCorridor, supplyAfterFees)
+      );
     _storeMarks(
       marks,
       fresh || performanceShares != 0,
-      basketSettlement,
-      basketCorridor,
-      supplyAfterFees,
+      settlementMark,
+      corridorMark,
       VaultLib.markAfter(navNow, supplyAfterFees, markWad)
     );
   }
 
   /// @notice Add deposited assets to the matching basket component and spread it over the new supply.
-  /// @dev Uses atomic asset units before per-share rounding, preserving deferred gains for existing shares.
+  /// @dev Moves the basket to the new supply per share, preserving deferred gains for existing shares.
   ///      Reverts unless the epoch minted one share per minimum request of `assets`. Every
   ///      request is at least that minimum, so no request's floored claim rounds to zero.
   /// @param supply Supply before `shares` were minted.
@@ -246,34 +258,34 @@ library VaultPolicy {
     // Initialize from attested balances so surplus received after signing remains
     // eligible for a performance fee at a later checkpoint.
     bool fresh = marks.settlementWad == 0 && marks.corridorWad == 0;
-    uint256 basketSettlement = fresh ? attestedS : VaultLib.perShareTotal(marks.settlementWad, supply);
-    uint256 basketCorridor = fresh ? attestedC : VaultLib.perShareTotal(marks.corridorWad, supply);
-    if (inCorridor) basketCorridor += assets;
-    else basketSettlement += assets;
-    _storeMarks(marks, true, basketSettlement, basketCorridor, supply + shares, marks.highWaterWad);
+    uint256 supplyAfter = supply + shares;
+    uint256 settlementMark = fresh
+      ? VaultLib.basketPerShare(attestedS, supplyAfter)
+      : Math.mulDiv(marks.settlementWad, supply, supplyAfter);
+    uint256 corridorMark = fresh
+      ? VaultLib.basketPerShare(attestedC, supplyAfter)
+      : Math.mulDiv(marks.corridorWad, supply, supplyAfter);
+    if (inCorridor) corridorMark += VaultLib.basketPerShare(assets, supplyAfter);
+    else settlementMark += VaultLib.basketPerShare(assets, supplyAfter);
+    _storeMarks(marks, true, settlementMark, corridorMark, marks.highWaterWad);
   }
 
-  /// @dev When `rebase` is true, store both asset quantities per share, rounding up.
+  /// @dev When `rebase` is true, store both per-share asset quantities.
   ///      Always update the absolute mark and emit all three values if any mark changes.
   function _storeMarks(
     VaultTypes.Marks storage marks,
     bool rebase,
-    uint256 settlementUnits,
-    uint256 corridorUnits,
-    uint256 supply,
+    uint256 nextSettlementMark,
+    uint256 nextCorridorMark,
     uint256 newMarkWad
   ) private {
     (uint256 settlementMark, uint256 corridorMark) = (marks.settlementWad, marks.corridorWad);
     bool changed = newMarkWad != marks.highWaterWad;
     if (changed) marks.highWaterWad = newMarkWad;
-    if (rebase) {
-      (uint256 nextSettlementMark, uint256 nextCorridorMark) =
-        (VaultLib.basketPerShare(settlementUnits, supply), VaultLib.basketPerShare(corridorUnits, supply));
-      if (nextSettlementMark != settlementMark || nextCorridorMark != corridorMark) {
-        (marks.settlementWad, marks.corridorWad) = (nextSettlementMark, nextCorridorMark);
-        (settlementMark, corridorMark) = (nextSettlementMark, nextCorridorMark);
-        changed = true;
-      }
+    if (rebase && (nextSettlementMark != settlementMark || nextCorridorMark != corridorMark)) {
+      (marks.settlementWad, marks.corridorWad) = (nextSettlementMark, nextCorridorMark);
+      (settlementMark, corridorMark) = (nextSettlementMark, nextCorridorMark);
+      changed = true;
     }
     if (changed) emit IOperatorVault.MarkUpdated(newMarkWad, settlementMark, corridorMark);
   }
@@ -305,9 +317,11 @@ library VaultPolicy {
     uint256 balance,
     address controller,
     address owner
-  ) external pure {
+  ) external view {
     if (shares == 0 || (shares < minRedeemShares && shares != balance)) revert VaultErrors.BelowMinSize();
     if (controller == address(0) || owner == address(0)) revert VaultErrors.ZeroAddress();
+    // The vault never calls setOperator, so nothing could claim such a request.
+    if (controller == address(this)) revert VaultErrors.InvalidParams();
   }
 
   /// @notice Bind a fresh adapter clone to the calling vault. Only the settlement asset is approved.
@@ -403,7 +417,9 @@ library VaultPolicy {
   }
 
   /// @notice Check order identity, limits, inventory, and preferred fillers.
-  /// @dev Malformed validation data can revert during ABI decoding.
+  /// @dev Malformed validation data can revert during ABI decoding. The reactor's protocol fee is
+  ///      not checked here: its controller reverts an output whose fee rounds to zero before
+  ///      Permit2 asks the vault, so an order under that minimum passes and still cannot fill.
   function orderPolicyOk(LimitOrder memory order, OrderContext memory ctx) external view returns (bool) {
     return _orderPolicyOk(order, ctx);
   }
@@ -502,12 +518,14 @@ library VaultPolicy {
               ADMIN LIFECYCLE (delegatecalled by the vault)
   //////////////////////////////////////////////////////////////*/
 
-  /// @notice Replace the strategy signer while keeping it distinct from current and pending risk signers.
+  /// @notice Replace the strategy signer while keeping it distinct from both admins and from the
+  ///         current and pending risk signers.
   function setStrategySigner(VaultTypes.Roles storage roles, address next, uint256 newTradingEpoch)
     external
   {
     if (next == address(0)) revert VaultErrors.ZeroAddress();
     if (next == roles.riskSigner || next == roles.pendingRiskSigner) revert VaultErrors.InvalidParams();
+    _requireNotAdmin(roles, next);
     address previous = roles.strategySigner;
     roles.strategySigner = next;
     emit IOperatorVault.StrategySignerRotated(previous, next, newTradingEpoch);
@@ -520,6 +538,7 @@ library VaultPolicy {
       return;
     }
     if (next == roles.strategySigner) revert VaultErrors.InvalidParams();
+    _requireNotAdmin(roles, next);
     // `delay` passed `_requireSafeDuration`, so the sum fits uint96.
     uint96 applyAt = uint96(block.timestamp + delay);
     roles.pendingRiskSigner = next;
@@ -528,10 +547,12 @@ library VaultPolicy {
   }
 
   /// @notice Activate the proposed risk signer once its delay has elapsed.
-  /// @dev Anyone may trigger activation; the proposed signer must still differ from the strategy signer.
+  /// @dev Anyone may trigger activation; the proposed signer must still differ from the strategy
+  ///      signer and both admins.
   function acceptRiskSigner(VaultTypes.Roles storage roles, uint256 newTradingEpoch) external {
     address next = roles.pendingRiskSigner;
     if (next == address(0) || next == roles.strategySigner) revert VaultErrors.InvalidParams();
+    _requireNotAdmin(roles, next);
     if (block.timestamp < roles.pendingRiskSignerAt) revert VaultErrors.RotationDelayPending();
     address previous = roles.riskSigner;
     roles.riskSigner = next;
@@ -639,9 +660,16 @@ library VaultPolicy {
     return pending;
   }
 
-  /// @dev Distinct admin addresses preserve separate authority to rotate the two signers.
+  /// @dev Distinct admin addresses preserve separate authority to rotate the two signers, and
+  ///      an admin that is not a signer cannot pair its own signature with the one it rotates.
   ///      This enforces address separation, not independent ownership of those addresses.
   function _requireDistinctAdmins(VaultTypes.Roles storage roles, address next) private view {
+    _requireNotAdmin(roles, next);
+    if (next == roles.strategySigner || next == roles.riskSigner) revert VaultErrors.InvalidParams();
+  }
+
+  /// @dev A signer is never an admin: one able to rotate the other signer would hold both signatures.
+  function _requireNotAdmin(VaultTypes.Roles storage roles, address next) private view {
     if (next == roles.operatorAdmin || next == roles.riskAdmin) revert VaultErrors.InvalidParams();
   }
 

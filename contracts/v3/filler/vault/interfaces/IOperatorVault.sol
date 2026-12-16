@@ -38,7 +38,8 @@ interface IOperatorVault {
   /// @notice The liquid floor changed. The first update uses the constructor value as `previous`.
   event MinLiquidSettlementUpdated(uint256 previous, uint256 current);
   event FeeAccrued(address indexed recipient, uint256 shares, uint256 elapsed);
-  /// @notice A performance-fee mark moved; all three are logged (WAD per share, basket legs in atomic units).
+  /// @notice A performance-fee mark moved; all three are logged (WAD per share, basket legs in atomic
+  ///         units per share at `VaultLib.BASKET_SCALE`).
   event MarkUpdated(uint256 markWad, uint256 markSettlementWad, uint256 markCorridorWad);
   event NavSettled(uint256 nav, uint256 timestamp);
   event OperatorSet(address indexed account, address indexed operator, bool approved);
@@ -112,9 +113,9 @@ interface IOperatorVault {
   /// @notice Last-resort in-kind redeem when the signers cannot attest, once
   ///         `emergencyExitTimeout` has elapsed since the epoch closed. Anyone may call.
   ///         If the vault was not paused before this timestamp, the call only pauses it and
-  ///         settlement needs a second call at a later timestamp. Pays live free balances. A
-  ///         position the adapter cannot pay back becomes a pro-rata in-kind claim on the
-  ///         yield token, collected at claim time.
+  ///         settlement needs a second call at a later timestamp; the guardian cannot unpause
+  ///         in between. Pays live free balances. A position the adapter cannot pay back becomes
+  ///         a pro-rata in-kind claim on the yield token, collected at claim time.
   function settleRedeemEmergencyInKind(uint256 epochId) external;
 
   /// @notice In-kind yield bookkeeping for emergency exits, in the adapter's scaled units.
@@ -134,6 +135,9 @@ interface IOperatorVault {
   ///         Reverts `InsufficientSettlement` when the recall comes up short. Anyone may call.
   /// @dev A later `allocateIdle` can reduce liquidity before a separate fill transaction.
   ///      `VaultOrderExecutor.fill` combines preparation and execution atomically.
+  ///      The adapter rounds what it mints and burns, so a recall here or a supply in
+  ///      `allocateIdle` can move `freeSettlement` by an atomic unit either way. An attestation's
+  ///      settlement floor needs that margin under the live balance, or any caller can void it.
   function prepareSettlement(uint256 needed) external;
 
   /// @notice Supply idle settlement above `minLiquidSettlement` to the yield adapter. No-op

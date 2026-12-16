@@ -120,6 +120,8 @@ contract OperatorVault is ERC20, ReentrancyGuard, IERC1271, IERC5267, IOperatorV
   uint256 internal pendingYieldPull;
   /// @dev Timestamp of the latest pause.
   uint256 internal pausedAt;
+  /// @dev Epoch the emergency exit was last called for. `unpause` is refused until it settles.
+  uint256 internal exitEpochId;
 
   mapping(uint256 => Epoch) public epochs;
   mapping(address => mapping(uint256 => uint256)) public requestUnits;
@@ -411,10 +413,12 @@ contract OperatorVault is ERC20, ReentrancyGuard, IERC1271, IERC5267, IOperatorV
   /// @dev Reads inventory only after the pause timestamp: a fill validated before the pause may
   ///      still be mid-callback, with its input pulled and its output not yet delivered. Reset the
   ///      fee clock without accruing management fees for the time since the last checkpoint.
+  ///      Records the epoch first, so the guardian cannot lift the pause before the settling call.
   function settleRedeemEmergencyInKind(uint256 epochId) external override nonReentrant {
     Epoch storage epoch = _closedEpoch(epochId, false);
     _requireElapsed(epoch.closedAt, emergencyExitTimeout);
     lastFeeCheckpoint = block.timestamp;
+    exitEpochId = epochId;
     if (!paused) _pause();
     if (pausedAt == block.timestamp) return;
     uint256 stranded = VaultPolicy.tryRecallAllIdle(yieldAdapter, _owedAssets());
@@ -554,8 +558,12 @@ contract OperatorVault is ERC20, ReentrancyGuard, IERC1271, IERC5267, IOperatorV
   }
 
   /// @notice Resume deposits and fills. Guardian only; paused time earns no management fee.
+  /// @dev Reverts `PauseRequired` once the emergency exit has been called for the closed
+  ///      redemption epoch, until that epoch settles.
   function unpause() external onlyGuardian {
     if (!paused) revert VaultErrors.InvalidParams();
+    uint256 closedId = closedRedeemEpochId;
+    if (closedId != 0 && closedId == exitEpochId) revert VaultErrors.PauseRequired();
     paused = false;
     lastFeeCheckpoint = block.timestamp;
     emit Unpaused(msg.sender);
@@ -723,7 +731,7 @@ contract OperatorVault is ERC20, ReentrancyGuard, IERC1271, IERC5267, IOperatorV
     return _marks.highWaterWad;
   }
 
-  /// @notice Performance-fee basket, in WAD atomic units of each asset per share.
+  /// @notice Performance-fee basket, in atomic units of each asset per share at `VaultLib.BASKET_SCALE`.
   /// @dev Updated by fee checkpoints and processed deposits.
   function basketMark() external view returns (uint256 settlementWad, uint256 corridorWad) {
     return (_marks.settlementWad, _marks.corridorWad);

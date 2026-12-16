@@ -48,7 +48,11 @@ fee.
 The fee controller has no mutable fee state after deployment. Each deployment
 sets an immutable fee recipient and fee bps. The controller aggregates duplicate
 output tokens before fee calculation and reverts dust outputs whose floored fee
-would be zero.
+would be zero. The smallest fillable output is therefore `ceil(10,000 / fee bps)`
+atomic units of the output token, and a lower fee raises it: 2,000 units at
+5 bps, 10,000 at 1 bps. For a zero-decimal token those are whole tokens. The
+operator vault's order policy does not check this minimum, because the reactor
+applies the fee before it asks the vault for a signature.
 
 ## Operator Vault
 

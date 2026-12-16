@@ -8,6 +8,8 @@
 // Not `10n ** 18n`: babel-jest (web tests) compiles bigint `**` to Math.pow,
 // which throws on BigInt at module load.
 export const WAD = BigInt('1000000000000000000')
+/** VaultLib.BASKET_SCALE: the scale of the performance-fee basket legs. */
+export const BASKET_SCALE = WAD * WAD
 export const YEAR = 365n * 24n * 60n * 60n
 export const EPOCH_NONCE_SHIFT = 128n
 
@@ -127,7 +129,7 @@ export function splitFee(
   return { operatorShares: shares - protocolShares, protocolShares }
 }
 
-/** Mirrors `VaultTypes.BasketMark`: WAD-scaled atomic units of each asset per share. */
+/** Mirrors the basket legs of `VaultTypes.Marks`: atomic units of each asset per share, scaled by `BASKET_SCALE`. */
 export interface BasketMark {
   settlementWad: bigint
   corridorWad: bigint
@@ -161,10 +163,15 @@ export function perShareTotal(perShareWad: bigint, supply: bigint): bigint {
   return mulDiv(perShareWad, supply, WAD)
 }
 
-/** Mirrors VaultLib.basketPerShare: `units` per share, WAD-scaled and rounded up. */
+/** Mirrors VaultLib.basketPerShare: `units` per share, scaled by `BASKET_SCALE` and rounded down. */
 export function basketPerShare(units: bigint, supply: bigint): bigint {
   if (supply === 0n) return 0n
-  return mulDivCeil(units, WAD, supply)
+  return mulDiv(units, BASKET_SCALE, supply)
+}
+
+/** Mirrors VaultLib.basketTotal: a `basketPerShare` figure scaled out to `supply` shares, rounded up. */
+export function basketTotal(perShare: bigint, supply: bigint): bigint {
+  return mulDivCeil(perShare, supply, BASKET_SCALE)
 }
 
 /**

@@ -6,10 +6,11 @@ import { IERC20 } from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
 /// @notice Constructor / factory payloads and shared storage structs for OperatorVault.
 library VaultTypes {
-  /// @notice Performance-fee benchmarks in WAD atomic units per share.
-  /// @dev `highWaterWad` uses settlement units and cannot decrease while supply is nonzero;
-  ///      an empty-supply checkpoint resets it to one WAD. Basket components use each asset's
-  ///      own units. Full-width storage prevents saturation from understating the fee threshold.
+  /// @notice Performance-fee benchmarks in atomic units per share.
+  /// @dev `highWaterWad` is WAD-scaled, uses settlement units and cannot decrease while supply
+  ///      is nonzero; an empty-supply checkpoint resets it to one WAD. Basket components use each
+  ///      asset's own units, scaled by `VaultLib.BASKET_SCALE`. Full-width storage prevents
+  ///      saturation from understating the fee threshold.
   struct Marks {
     uint256 highWaterWad;
     uint256 settlementWad;
@@ -67,6 +68,8 @@ library VaultTypes {
     uint256 minDepositAssets;
     /// @dev In corridor atomic units. Zero disables corridor deposits for the vault's whole life.
     uint256 minDepositCorridor;
+    /// @dev A claim can lose under one atomic unit of each asset to a later claim, so with a
+    ///      zero-decimal corridor the smallest redemption should be worth many corridor tokens.
     uint256 minRedeemShares;
     bool enableYield;
     uint256 minLiquidSettlement;

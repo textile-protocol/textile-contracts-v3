@@ -522,8 +522,8 @@ describe('OperatorVault — performance fee', function () {
     ])
     const navNow = math.nav(freeS, freeC, price, SETTLEMENT_DECIMALS, CORRIDOR_DECIMALS)
     const basketValue = math.nav(
-      math.perShareTotal(basket.settlementWad, supply),
-      math.perShareTotal(basket.corridorWad, supply),
+      math.basketTotal(basket.settlementWad, supply),
+      math.basketTotal(basket.corridorWad, supply),
       price,
       SETTLEMENT_DECIMALS,
       CORRIDOR_DECIMALS
@@ -549,7 +549,7 @@ describe('OperatorVault — performance fee', function () {
     expect(await perfMinted(ctx)).to.equal(0)
     expect(await ctx.vault.highWaterMarkWad()).to.equal(WAD)
     // The seed deposit set the basket: one settlement atom per share, no corridor.
-    expect(await basketOf(ctx)).to.deep.equal({ settlementWad: WAD, corridorWad: 0n })
+    expect(await basketOf(ctx)).to.deep.equal({ settlementWad: math.BASKET_SCALE, corridorWad: 0n })
   })
 
   it('takes its cut of a settlement gain, leaves the LP 80% of it, and rebases the basket', async function () {

@@ -63,6 +63,10 @@ contract VaultLibHarness {
     return VaultLib.basketPerShare(units, supply);
   }
 
+  function basketTotal(uint256 perShare, uint256 supply) external pure returns (uint256) {
+    return VaultLib.basketTotal(perShare, supply);
+  }
+
   function markAfter(uint256 navAssets, uint256 supply, uint256 markWad) external pure returns (uint256) {
     return VaultLib.markAfter(navAssets, supply, markWad);
   }

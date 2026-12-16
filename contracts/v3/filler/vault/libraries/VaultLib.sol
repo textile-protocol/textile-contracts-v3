@@ -13,6 +13,9 @@ library VaultLib {
   using LimitOrderLib for LimitOrder;
 
   uint256 internal constant WAD = 1e18;
+  /// @notice Scale of the performance-fee basket legs. Shares take the settlement asset's decimals,
+  ///         so at WAD an 18-decimal vault resolves only whole corridor atoms per whole share.
+  uint256 internal constant BASKET_SCALE = 1e36;
   uint256 internal constant YEAR = 365 days;
   /// @notice Largest dilution one fee checkpoint may charge, WAD.
   uint256 internal constant MAX_FEE_ACCRUAL_WAD = 5e17;
@@ -138,11 +141,18 @@ library VaultLib {
     return Math.mulDiv(perShareWad, supply, WAD);
   }
 
-  /// @notice Atomic asset units per share, WAD-scaled and rounded up.
-  /// @dev At the same nonzero supply, `perShareTotal` reads back at least the original units.
+  /// @notice Atomic asset units per share, scaled by `BASKET_SCALE` and rounded down.
+  /// @dev At the same nonzero supply, `basketTotal` reads back exactly the original units while
+  ///      the supply is at most `BASKET_SCALE`.
   function basketPerShare(uint256 units, uint256 supply) internal pure returns (uint256) {
     if (supply == 0) return 0;
-    return Math.mulDiv(units, WAD, supply, Math.Rounding.Ceil);
+    return Math.mulDiv(units, BASKET_SCALE, supply);
+  }
+
+  /// @notice A `basketPerShare` figure scaled out to `supply` shares, rounded up to a whole unit
+  ///         so the fee threshold is never under the basket the figure stands for.
+  function basketTotal(uint256 perShare, uint256 supply) internal pure returns (uint256) {
+    return Math.mulDiv(perShare, supply, BASKET_SCALE, Math.Rounding.Ceil);
   }
 
   /// @notice Never re-bases down, so a recovery is not charged twice.
@@ -155,6 +165,9 @@ library VaultLib {
   }
 
   /// @notice Pro rata, except the last unit takes the whole remainder.
+  /// @dev Each claim rounds down against what is left, so none is under its floored share of the
+  ///      original total, and what a claim rounds away goes to the claims after it: under one
+  ///      atomic unit per claim, which is a whole token for a zero-decimal asset.
   function proRataWithResidue(uint256 claimUnits, uint256 remainingUnits, uint256 remainingOut)
     internal
     pure

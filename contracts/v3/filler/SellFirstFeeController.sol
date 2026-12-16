@@ -19,7 +19,9 @@ import { OutputToken, ResolvedOrder } from "./vendor/uniswapx/base/ReactorStruct
 contract SellFirstFeeController is IProtocolFeeController {
   /// @notice Hard cap the vendored reactor's ProtocolFees hook enforces.
   uint256 public constant MAX_FEE_BPS = 5;
-  /// @notice Native fee in bps, fixed at deployment.
+  /// @notice Native fee in bps, fixed at deployment. An output under ceil(10_000 / FEE_BPS) atomic
+  ///         units has no fee to pay and cannot fill, so a lower rate raises that minimum: 2,000
+  ///         units at 5 bps, 10,000 at 1 bps. For a zero-decimal token a unit is a whole token.
   uint256 public immutable FEE_BPS;
   uint256 private constant BPS = 10_000;
 
@@ -37,6 +39,10 @@ contract SellFirstFeeController is IProtocolFeeController {
   }
 
   /// @inheritdoc IProtocolFeeController
+  /// @dev The fee floors to the output token's atomic unit, so a fill pays up to one unit under
+  ///      the nominal rate; for a zero-decimal token that unit is a whole token. This is accepted:
+  ///      the reactor refuses a fee above its own floored `MAX_FEE_BPS` cap, which a fee rounded
+  ///      up at 5 bps would exceed.
   function getFeeOutputs(ResolvedOrder memory order) external view returns (OutputToken[] memory feeOutputs) {
     feeOutputs = new OutputToken[](order.outputs.length);
     uint256 tokenCount;
