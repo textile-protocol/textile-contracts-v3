@@ -19,6 +19,7 @@ import {
   closeDeposit,
   closeRedeem,
   exitAll,
+  redeemRounding,
   seedCorridorShares,
   seedShares,
 } from './helpers/vaultLifecycle'
@@ -573,9 +574,11 @@ describe('OperatorVault — performance fee', function () {
     const lpValue = (SEED * navAssets) / (supply + total)
     expect(lpValue).to.be.closeTo(SEED + usdt(80_000n), usdt(1n))
 
-    // Charged in full, the basket is the post-fee inventory per share.
+    // Charged in full, the basket is the post-fee inventory per share, plus what the
+    // redemption that ran the checkpoint rounded away.
     expect(await basketOf(ctx)).to.deep.equal({
-      settlementWad: math.basketPerShare(navAssets, supply + total),
+      settlementWad:
+        math.basketPerShare(navAssets, supply + total) + redeemRounding(navAssets, usdt(1n), supply + total),
       corridorWad: 0n,
     })
     expect((await outlook(ctx, PRICE_1)).chargeable).to.equal(0)
@@ -583,16 +586,17 @@ describe('OperatorVault — performance fee', function () {
 
   it('emits the marks when they move, and only then', async function () {
     const ctx = await seeded()
-    await gain(ctx, usdt(100_000n))
     const settle = async () => {
       await ctx.vault.connect(ctx.lp1).requestRedeem(usdt(1n), ctx.lp1.address, ctx.lp1.address)
       const id = await closeRedeem(ctx, await ctx.vault.currentRedeemEpochId())
       const att = await freshAttestation(ctx.vault, id, PRICE_1)
       return ctx.vault.settleRedeemEpoch(id, att, ...(await attestationSignatures(ctx, att)))
     }
+    // At par nothing is gained and the payout rounds nothing away.
+    await expect(settle()).to.not.emit(ctx.vault, 'MarkUpdated')
+    await gain(ctx, usdt(100_000n))
     await expect(settle()).to.emit(ctx.vault, 'MarkUpdated')
     expect(await ctx.vault.highWaterMarkWad()).to.be.gt(WAD)
-    await expect(settle()).to.not.emit(ctx.vault, 'MarkUpdated')
   })
 
   it('charges the fee on the same floors it pays redeemers', async function () {

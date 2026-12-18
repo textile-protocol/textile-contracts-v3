@@ -399,6 +399,8 @@ contract OperatorVault is ERC20, ReentrancyGuard, IERC1271, IERC5267, IOperatorV
     bool isPaused = paused;
     uint256 settlementFloor = isPaused ? freeSettlementAssets : attestation.freeSettlement;
     uint256 corridorFloor = isPaused ? freeCorridorAssets : attestation.freeCorridor;
+    // The checkpoint reads the epoch's size and adds what its payout rounds away to the fee marks.
+    _marks.redeemShares = epoch.units;
     _checkpointFee(settlementFloor, corridorFloor, price);
     uint256 supply = totalSupply();
 
@@ -414,6 +416,8 @@ contract OperatorVault is ERC20, ReentrancyGuard, IERC1271, IERC5267, IOperatorV
   ///      still be mid-callback, with its input pulled and its output not yet delivered. Reset the
   ///      fee clock without accruing management fees for the time since the last checkpoint.
   ///      Records the epoch first, so the guardian cannot lift the pause before the settling call.
+  ///      No fee checkpoint runs, so what this payout rounds away, under one unit of each asset,
+  ///      does not join the fee marks.
   function settleRedeemEmergencyInKind(uint256 epochId) external override nonReentrant {
     Epoch storage epoch = _closedEpoch(epochId, false);
     _requireElapsed(epoch.closedAt, emergencyExitTimeout);

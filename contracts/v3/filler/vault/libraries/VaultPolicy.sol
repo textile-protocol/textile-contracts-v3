@@ -156,7 +156,9 @@ library VaultPolicy {
   }
 
   /// @notice Calculate management and performance shares, then split each fee with the protocol.
-  /// @dev Updates fee marks in vault storage; the caller mints the returned shares.
+  /// @dev Updates fee marks in vault storage; the caller mints the returned shares. When the
+  ///      checkpoint settles a redemption epoch (`marks.redeemShares`), what that redemption rounds
+  ///      away joins the marks.
   function checkpointAccrual(VaultTypes.Marks storage marks, Checkpoint memory c)
     external
     returns (uint256 operatorShares, uint256 protocolShares, address protocolRecipient)
@@ -170,6 +172,11 @@ library VaultPolicy {
     } else if (c.priceWad != 0) {
       performanceShares = _performanceLeg(marks, c, c.supply + managementShares);
     }
+    uint256 redeemShares = marks.redeemShares;
+    if (redeemShares != 0) {
+      marks.redeemShares = 0;
+      _absorbRedeemRounding(marks, c, redeemShares, c.supply + managementShares + performanceShares);
+    }
     if (managementShares + performanceShares == 0) return (0, 0, address(0));
     uint256 protocolManagementShareWad;
     uint256 protocolPerformanceShareWad;
@@ -181,6 +188,40 @@ library VaultPolicy {
       VaultLib.splitFee(performanceShares, protocolPerformanceShareWad);
     operatorShares = operatorManagementShares + operatorPerformanceShares;
     protocolShares = protocolManagementShares + protocolPerformanceShares;
+  }
+
+  /// @dev The vault pays a settling redemption each leg's share of the priced inventory, rounded
+  ///      down, at the `supply` this checkpoint leaves. The fraction of a unit that rounds away
+  ///      stays with the remaining shares without having been earned. It joins their basket, and
+  ///      its value at the checkpoint price joins the absolute mark, both rounded down, so neither
+  ///      fee threshold counts it as performance. A redemption settles only at a price, so the
+  ///      performance leg has already set a fresh basket. A redemption of the whole supply rounds
+  ///      nothing away.
+  function _absorbRedeemRounding(
+    VaultTypes.Marks storage marks,
+    Checkpoint memory c,
+    uint256 shares,
+    uint256 supply
+  ) private {
+    if (shares == supply) return;
+    uint256 settlementAway = _roundedAway(c.freeSettlement, shares, supply);
+    uint256 corridorAway = _roundedAway(c.freeCorridor, shares, supply);
+    (uint8 settlementDecimals, uint8 corridorDecimals) = _decimals(corridorAway != 0);
+    uint256 valueAway =
+      VaultLib.nav(settlementAway, corridorAway, c.priceWad, settlementDecimals, corridorDecimals);
+    _storeMarks(
+      marks,
+      true,
+      marks.settlementWad + settlementAway,
+      marks.corridorWad + corridorAway,
+      marks.highWaterWad + Math.mulDiv(valueAway, VaultLib.WAD, VaultLib.BASKET_SCALE)
+    );
+  }
+
+  /// @dev What `floor(units * shares / supply)` rounds away, per remaining share and scaled by
+  ///      `VaultLib.BASKET_SCALE`. Rounded down, so no mark takes more than the payout left.
+  function _roundedAway(uint256 units, uint256 shares, uint256 supply) private pure returns (uint256) {
+    return Math.mulDiv(mulmod(units, shares, supply), VaultLib.BASKET_SCALE, supply) / (supply - shares);
   }
 
   /// @dev Charges NAV over the revalued basket, capped at NAV over the absolute mark when the

@@ -2,6 +2,7 @@ import { SignerWithAddress } from '@nomicfoundation/hardhat-ethers/signers'
 import { time } from '@nomicfoundation/hardhat-network-helpers'
 import { ethers } from 'hardhat'
 
+import { BASKET_SCALE } from '../../../../constants/src/operatorVaultMath'
 import type { ERC20Mock } from '../../../../typechain-types'
 import {
   DAY,
@@ -130,6 +131,20 @@ export async function closeAndSettleRedeem(
   await ctx.vault.settleRedeemEpoch(id, att, ...sigs)
   return id
 }
+
+/**
+ * What settling a redemption of `shares` out of `supply` adds to a basket leg
+ * of `units`: the fraction of a unit the payout rounds away, per remaining
+ * share. Mirrors `VaultPolicy._roundedAway`.
+ */
+export const redeemRounding = (
+  units: bigint,
+  shares: bigint,
+  supply: bigint
+): bigint =>
+  supply === shares
+    ? 0n
+    : (((units * shares) % supply) * BASKET_SCALE) / supply / (supply - shares)
 
 /** Move tokens straight out of the vault, as a mid-fill Permit2 pull would. */
 export async function pullFromVault(

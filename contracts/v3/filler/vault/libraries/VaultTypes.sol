@@ -10,11 +10,15 @@ library VaultTypes {
   /// @dev `highWaterWad` is WAD-scaled, uses settlement units and cannot decrease while supply
   ///      is nonzero; an empty-supply checkpoint resets it to one WAD. Basket components use each
   ///      asset's own units, scaled by `VaultLib.BASKET_SCALE`. Full-width storage prevents
-  ///      saturation from understating the fee threshold.
+  ///      saturation from understating the fee threshold. `redeemShares` is not a mark: it is the
+  ///      size of the redemption epoch that the fee checkpoint in progress settles. The vault sets
+  ///      it right before that checkpoint, which clears it, so it is zero between calls. It is
+  ///      passed here because the vault has no bytecode to spare for another checkpoint argument.
   struct Marks {
     uint256 highWaterWad;
     uint256 settlementWad;
     uint256 corridorWad;
+    uint256 redeemShares;
   }
 
   /// @notice One storage struct so the admin lifecycle can live in the linked library.
